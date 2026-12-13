@@ -1,0 +1,6 @@
+{
+  "name": "Precon Matcher",
+  "description": "Compare your MTG collection CSV against official Commander preconstructed decks and rank them from lowest to highest cost to complete using MTGJSON and Scryfall pricing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
