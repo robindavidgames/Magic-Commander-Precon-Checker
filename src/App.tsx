@@ -9,6 +9,11 @@ import type {
   SyncStatus,
 } from './types';
 import {
+  analyzeStaticCollection,
+  type StaticPreconsDataset,
+  type StaticPriceMap,
+} from './utils/analyzer';
+import {
   SAMPLE_COLLECTION_CSV,
   detectColumns,
   downloadPreconMatchesCsv,
@@ -18,7 +23,7 @@ import {
 
 const INITIAL_SYNC_STATUS: SyncStatus = {
   phase: 'idle',
-  message: 'Checking MTGJSON and Scryfall data cache...',
+  message: 'Loading MTGJSON precon decks and Scryfall prices...',
   decksTotal: 0,
   decksCompleted: 0,
   pricedCardsCount: 0,
@@ -28,6 +33,9 @@ const INITIAL_SYNC_STATUS: SyncStatus = {
 
 export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(INITIAL_SYNC_STATUS);
+  const [staticDataset, setStaticDataset] = useState<StaticPreconsDataset | null>(null);
+  const [staticPriceMap, setStaticPriceMap] = useState<StaticPriceMap | null>(null);
+  const [hasApiServer, setHasApiServer] = useState(false);
   const [parsedCsv, setParsedCsv] = useState<ParsedCsvData | null>(null);
   const [nameColumn, setNameColumn] = useState('Name');
   const [qtyColumn, setQtyColumn] = useState('Quantity');
@@ -39,19 +47,83 @@ export default function App() {
   const pollSyncStatus = useCallback(async () => {
     try {
       const resp = await fetch('/api/sync/status');
-      if (!resp.ok) return;
+      const contentType = resp.headers.get('content-type') ?? '';
+      if (!resp.ok || !contentType.includes('application/json')) return false;
       const data = (await resp.json()) as SyncStatus;
+      setHasApiServer(true);
       setSyncStatus(data);
+      return true;
     } catch {
-      // Transient network check failure
+      return false;
     }
   }, []);
 
   useEffect(() => {
-    void pollSyncStatus();
+    let cancelled = false;
+
+    const initData = async () => {
+      try {
+        const baseUrl = import.meta.env.BASE_URL || './';
+        const [preconsResp, pricesResp] = await Promise.all([
+          fetch(`${baseUrl}data/precons.json`),
+          fetch(`${baseUrl}data/price_map.json`),
+        ]);
+
+        const preconsCt = preconsResp.headers.get('content-type') ?? '';
+        const pricesCt = pricesResp.headers.get('content-type') ?? '';
+
+        if (
+          preconsResp.ok &&
+          pricesResp.ok &&
+          preconsCt.includes('application/json') &&
+          pricesCt.includes('application/json')
+        ) {
+          const [dataset, priceMap] = (await Promise.all([
+            preconsResp.json(),
+            pricesResp.json(),
+          ])) as [StaticPreconsDataset, StaticPriceMap];
+
+          if (cancelled) return;
+          setStaticDataset(dataset);
+          setStaticPriceMap(priceMap);
+          setSyncStatus({
+            phase: 'ready',
+            message: `${dataset.precons.length} Commander precons · ${dataset.pricedCardsCount.toLocaleString()} priced cards`,
+            decksTotal: dataset.precons.length,
+            decksCompleted: dataset.precons.length,
+            pricedCardsCount: dataset.pricedCardsCount,
+            lastSyncedAt: dataset.generatedAt,
+            error: null,
+          });
+
+          // Check quietly if an optional Express backend is also attached
+          void fetch('/api/sync/status')
+            .then((r) => {
+              const ct = r.headers.get('content-type') ?? '';
+              if (!cancelled && r.ok && ct.includes('application/json')) {
+                setHasApiServer(true);
+              }
+            })
+            .catch(() => {});
+          return;
+        }
+      } catch {
+        // Fall through to Express backend sync if static files are absent
+      }
+
+      if (!cancelled) {
+        await pollSyncStatus();
+      }
+    };
+
+    void initData();
+    return () => {
+      cancelled = true;
+    };
   }, [pollSyncStatus]);
 
   useEffect(() => {
+    if (staticDataset && staticPriceMap) return;
     const isActive =
       syncStatus.phase === 'idle' ||
       syncStatus.phase === 'syncing_prices' ||
@@ -64,7 +136,7 @@ export default function App() {
       void pollSyncStatus();
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [syncStatus.phase, pollSyncStatus]);
+  }, [staticDataset, staticPriceMap, syncStatus.phase, pollSyncStatus]);
 
   const runAnalysis = useCallback(
     async (
@@ -85,6 +157,17 @@ export default function App() {
           `No valid card rows found using columns "${selectedNameCol}" and "${selectedQtyCol}". Adjust the column mapping and try again.`
         );
         setAnalysis(null);
+        return;
+      }
+
+      if (staticDataset && staticPriceMap) {
+        const result = analyzeStaticCollection(
+          items,
+          selectedCurrency,
+          staticDataset,
+          staticPriceMap
+        );
+        setAnalysis(result);
         return;
       }
 
@@ -110,7 +193,7 @@ export default function App() {
         setIsAnalyzing(false);
       }
     },
-    []
+    [staticDataset, staticPriceMap]
   );
 
   // Automatically re-run analysis when cache finishes syncing if a CSV is already loaded
@@ -174,6 +257,9 @@ export default function App() {
         body: JSON.stringify({ forceRefresh: true }),
       });
       if (resp.ok) {
+        setStaticDataset(null);
+        setStaticPriceMap(null);
+        setAnalysis(null);
         const nextStatus = (await resp.json()) as SyncStatus;
         setSyncStatus(nextStatus);
       }
@@ -259,6 +345,7 @@ export default function App() {
 
         <CollectionControls
           syncStatus={syncStatus}
+          canRefreshServer={hasApiServer}
           parsedCsv={parsedCsv}
           nameColumn={nameColumn}
           qtyColumn={qtyColumn}

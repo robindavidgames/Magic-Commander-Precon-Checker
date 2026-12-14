@@ -4,6 +4,7 @@ import type { Currency, ParsedCsvData, SyncStatus } from '../types';
 
 interface CollectionControlsProps {
   syncStatus: SyncStatus;
+  canRefreshServer: boolean;
   parsedCsv: ParsedCsvData | null;
   nameColumn: string;
   qtyColumn: string;
@@ -21,6 +22,7 @@ interface CollectionControlsProps {
 
 export const CollectionControls: React.FC<CollectionControlsProps> = ({
   syncStatus,
+  canRefreshServer,
   parsedCsv,
   nameColumn,
   qtyColumn,
@@ -201,24 +203,31 @@ export const CollectionControls: React.FC<CollectionControlsProps> = ({
           <div className="mt-4 pt-4 border-t border-slate-100">
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="text-slate-600">
-                <span className="font-medium text-slate-800">Data Cache:</span>{' '}
+                <span className="font-medium text-slate-800">Dataset:</span>{' '}
                 <span>{syncStatus.message}</span>
                 {syncStatus.phase === 'ready' && syncStatus.lastSyncedAt && (
-                  <span className="text-slate-400">
-                    {' '}
-                    · Cached locally
+                  <span className="text-slate-400 tabular-nums">
+                    {' · '}
+                    Updated{' '}
+                    {new Date(syncStatus.lastSyncedAt).toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={isSyncing}
-                onClick={onRefreshCache}
-                className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Syncing...' : 'Refresh API Cache'}</span>
-              </button>
+              {canRefreshServer && (
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={onRefreshCache}
+                  className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'Syncing...' : 'Refresh API Cache'}</span>
+                </button>
+              )}
             </div>
             {isSyncing && (
               <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">

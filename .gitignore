@@ -2,6 +2,8 @@ node_modules/
 build/
 dist/
 coverage/
+cache/
+precon_matches.csv
 .DS_Store
 *.log
 .env*
